@@ -477,7 +477,7 @@ S=migrate(S||sample());
 
 function focusOf(d){return S.tasks.filter(x=>x.focus===d).sort((a,b)=>(a.fo??-1)-(b.fo??-1)||a.created-b.created)}
 function logToday(){const t=T(),f=S.tasks.filter(x=>x.focus===t);S.top3log=S.top3log||{};if(f.length)S.top3log[t]=[f.filter(x=>x.done).length,f.length];else delete S.top3log[t]}
-function save(){logToday();try{localStorage.setItem('todays-three',JSON.stringify(S))}catch(e){}clearTimeout(timer);timer=setTimeout(push,500)}
+function save(){logToday();if(window.ttOnSave)try{window.ttOnSave(S)}catch(e){}try{localStorage.setItem('todays-three',JSON.stringify(S))}catch(e){}clearTimeout(timer);timer=setTimeout(push,500)}
 async function push(){
   if(!ref)return;if(saving){again=true;return}
   saving=true;setStatus('Saving…');
@@ -1050,6 +1050,7 @@ function renderSettings(){
   document.getElementById('setBody').innerHTML=`<p class="mstats sstat">${I('check',16)}<span>${sync}</span></p>
   <div class="srow"><span>Weeks start on</span><div class="seg2"><button data-act="wstart" data-day="0" aria-pressed="${!(S.weekStart)}">Sunday</button><button data-act="wstart" data-day="1" aria-pressed="${S.weekStart===1}">Monday</button></div></div>
   <div class="srow"><span>Sound when you finish something</span><button class="tgl" data-act="sound" role="switch" aria-checked="${!!S.sound}"><i></i></button></div>
+  ${window.ttExtraSettings?window.ttExtraSettings():''}
   <h4>Backup</h4>
   <div class="sbtns"><button class="sec" data-act="bcopy">${I('list',18)}Copy backup</button>${inClaude?'':`<button class="sec" data-act="bdl">${I('up',18)}Save backup file</button>`}</div>
   <textarea id="restIn" rows="3" placeholder="To restore, paste a backup here (or choose a file below)" aria-label="Backup to restore"></textarea>
@@ -1081,6 +1082,7 @@ const find=id=>S.tasks.find(x=>x.id===id);
 function newTask(o){return{id:uid(),title:o.title,done:false,created:Date.now(),due:o.due||null,focus:o.focus||null,repeat:o.repeat||null,someday:!!o.someday}}
 function act(a,id,dayArg,el){
   const t=T(),fday=plan==='today'?t:add(t,1);closeMenu();
+  if(window.ttAct&&window.ttAct(a,id,dayArg,el))return;
   if(a==='fresh'){snap();S={v:2,tasks:[],habits:[],top3log:{},weekStart:S.weekStart,sound:S.sound};closeSheets();commit('Sample data cleared');return}
   if(a==='cap'){openCap(el&&el.dataset.some==='1');return}
   if(a==='help'){document.getElementById('settings').hidden=true;document.getElementById('help').hidden=false;return}
@@ -1242,9 +1244,56 @@ document.querySelectorAll('.sheet-h .ib').forEach(b=>b.innerHTML=I('x'));
 document.documentElement.style.setProperty('--c','13px');document.documentElement.style.setProperty('--g','3px');
 const ro=new ResizeObserver(()=>{const w=fitWeeks();if(w!==W){W=w;if(page()==='habits')render()}});
 ro.observe(document.getElementById('app'));
-W=fitWeeks();render();setStatus('Saved in this browser');connect();
+window.ttGetState=()=>S;window.ttRenderSettings=renderSettings;window.ttToast=toast;
+W=fitWeeks();render();setStatus('Saved in this browser');connect();if(window.ttOnSave)try{window.ttOnSave(S)}catch(e){}
 let dayNow=T();setInterval(()=>{if(T()!==dayNow){dayNow=T();render()}},60000);
 }
+</script>
+<script>// Notifications for the home-screen app: settings UI, subscription, and a copy of the data for the service worker.
+(function(){
+const VAPID_PUBLIC='BDjrn0l2kHCAhRsRyHzSB4cSObXXB_EA4JkEYgjD-diqYI0MwKJr-ALKRKsDV9p0xQdKetPAEQw1xthH9eqqsbg';
+const LS='tt-remind',DEF={on:false,morning:'08:00',evening:'20:00',habits:'',mOn:true,eOn:true,hOn:false,code:''};
+const cfg=()=>{try{return Object.assign({},DEF,JSON.parse(localStorage.getItem(LS)||'{}'))}catch(e){return Object.assign({},DEF)}};
+const setCfg=o=>{try{localStorage.setItem(LS,JSON.stringify(o))}catch(e){}};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const standalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+const supported=()=>'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
+// the service worker reads tasks and habits from IndexedDB to write each notification
+function idb(){return new Promise((res,rej)=>{const r=indexedDB.open('tt',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+let pend=null;window.ttOnSave=S=>{clearTimeout(pend);pend=setTimeout(()=>{idb().then(db=>{const tx=db.transaction('kv','readwrite');tx.objectStore('kv').put(JSON.stringify(S),'state')}).catch(()=>{})},300)};
+function b64u(s){const p='='.repeat((4-s.length%4)%4),b=atob((s+p).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(b,c=>c.charCodeAt(0))}
+function makeCode(sub,c){const o={s:sub,tz:Intl.DateTimeFormat().resolvedOptions().timeZone,r:{}};if(c.mOn&&c.morning)o.r.morning=c.morning;if(c.eOn&&c.evening)o.r.evening=c.evening;if(c.hOn&&c.habits)o.r.habits=c.habits;
+  return btoa(unescape(encodeURIComponent(JSON.stringify(o))))}
+async function refreshCode(){const c=cfg();if(!c.on)return;const reg=await navigator.serviceWorker.ready,sub=await reg.pushManager.getSubscription();if(!sub)return;const code=makeCode(sub.toJSON(),c);if(code!==c.code){c.code=code;c.changed=true;setCfg(c)}}
+const row=(k,label,on,t)=>`<div class="srow"><span style="flex:1">${label}</span><span style="display:flex;gap:8px;align-items:center;flex:none"><input type="time" data-rt="${k}" value="${t||''}" aria-label="${label} time" style="min-height:40px;padding:4px 8px;width:124px;font-size:15px"><button class="tgl" data-act="rtog" data-id="${k}" role="switch" aria-checked="${!!on}" aria-label="${label} on or off"><i></i></button></span></div>`;
+window.ttExtraSettings=function(){
+  const c=cfg();let h='<h4>Reminders</h4>';
+  if(!supported()||!standalone())return h+'<p class="mstats" style="margin:0 0 6px">Open Today’s Three from its home-screen icon to turn on notifications (iPhone with iOS 16.4 or newer).</p>';
+  h+=row('morning','Morning: pick your Big 3',c.mOn,c.morning)+row('evening','Evening: wrap up the day',c.eOn,c.evening)+row('habits','Habit check-in',c.hOn,c.habits||'13:00');
+  if(!c.on||Notification.permission!=='granted')return h+'<div class="sbtns"><button class="pri" data-act="pon">Turn on notifications</button></div>';
+  h+=`<p class="mstats" style="margin:10px 0 6px">${c.changed?'<b>Times changed.</b> Copy the new code and replace the <b>PUSH_CONFIG</b> secret on GitHub.':'Your reminder code. Paste it into GitHub once: repository <b>Settings → Secrets and variables → Actions → New repository secret</b>, name <b>PUSH_CONFIG</b>.'}</p>
+  <textarea id="pcode" rows="3" readonly style="width:100%;font:12px ui-monospace,monospace;border:0;border-radius:14px;background:var(--soft);box-shadow:inset 0 0 0 1.5px var(--line);padding:10px;color:var(--ink)">${esc(c.code)}</textarea>
+  <div class="sbtns"><button class="sec" data-act="pcopy">Copy reminder code</button><button class="sec" data-act="ptest">Send a test notification</button><button class="sec" data-act="poff">Turn off</button></div>`;
+  return h;
+};
+window.ttAct=function(a,id){
+  if(a==='rtog'){const c=cfg(),k={morning:'mOn',evening:'eOn',habits:'hOn'}[id];c[k]=!c[k];if(id==='habits'&&!c.habits)c.habits='13:00';setCfg(c);refreshCode().then(window.ttRenderSettings);window.ttRenderSettings();return true}
+  if(a==='pon'){(async()=>{try{
+      const perm=await Notification.requestPermission();if(perm!=='granted'){window.ttToast('Notifications are off for this app. You can allow them in iPhone Settings',true);return}
+      const reg=await navigator.serviceWorker.ready;let sub=await reg.pushManager.getSubscription();
+      if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(VAPID_PUBLIC)});
+      const c=cfg();c.on=true;c.changed=false;c.code=makeCode(sub.toJSON(),c);setCfg(c);window.ttRenderSettings();window.ttToast('Notifications on. Copy the code into GitHub to finish',true);
+    }catch(e){window.ttToast('Couldn’t turn on notifications: '+(e&&e.message||e),true)}})();return true}
+  if(a==='pcopy'){const c=cfg();(navigator.clipboard?navigator.clipboard.writeText(c.code):Promise.reject()).then(()=>{c.changed=false;setCfg(c);window.ttRenderSettings();window.ttToast('Reminder code copied',true)},()=>{const t=document.getElementById('pcode');t.select();window.ttToast('Select the code and copy it',true)});return true}
+  if(a==='ptest'){navigator.serviceWorker.ready.then(r=>r.showNotification('Today’s Three',{body:'Notifications are working on this phone.',icon:'icon-192.png',tag:'test'}));return true}
+  if(a==='poff'){(async()=>{const reg=await navigator.serviceWorker.ready,sub=await reg.pushManager.getSubscription();if(sub)await sub.unsubscribe();const c=cfg();c.on=false;c.code='';setCfg(c);window.ttRenderSettings();window.ttToast('Notifications off. You can delete the PUSH_CONFIG secret on GitHub',true)})();return true}
+  return false;
+};
+if(window.ttGetState)window.ttOnSave(window.ttGetState());
+// keep the subscription fresh in case the phone renewed it
+if(cfg().on&&'serviceWorker' in navigator)refreshCode().catch(()=>{});
+document.addEventListener('change',e=>{const k=e.target.dataset&&e.target.dataset.rt;if(!k)return;const c=cfg();c[k]=e.target.value;setCfg(c);refreshCode().then(window.ttRenderSettings)});
+})();
 </script>
 <script>
 if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));

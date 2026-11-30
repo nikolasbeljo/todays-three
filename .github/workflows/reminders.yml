@@ -1,0 +1,48 @@
+name: Reminders
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'   # every 15 minutes; GitHub sometimes runs it a few minutes late
+  workflow_dispatch:
+    inputs:
+      test:
+        description: Send a test notification now
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reminders
+  cancel-in-progress: false
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: push
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Remember what was already sent today
+        uses: actions/cache/restore@v4
+        with:
+          path: .push-state.json
+          key: push-state-${{ github.run_id }}
+          restore-keys: push-state-
+      - run: npm install --no-save --no-audit --no-fund web-push@3.6.7
+      - id: send
+        run: node push/send.js
+        env:
+          PUSH_CONFIG: ${{ secrets.PUSH_CONFIG }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          TEST: ${{ inputs.test }}
+      - if: steps.send.outputs.changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .push-state.json
+          key: push-state-${{ github.run_id }}
