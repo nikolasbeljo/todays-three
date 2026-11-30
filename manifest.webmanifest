@@ -1,0 +1,16 @@
+{
+  "name": "Today's Three",
+  "short_name": "Big 3",
+  "description": "Your Big 3 for the day, a simple to-do list, and habit tracking.",
+  "start_url": "./#today",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#fdeedd",
+  "theme_color": "#fdeedd",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
